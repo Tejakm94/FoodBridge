@@ -4,8 +4,8 @@ import { MapContainer, TileLayer, CircleMarker, Polyline, Popup } from 'react-le
 import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import { Activity, ArrowDownToLine, ArrowRight, BadgeCheck, Bell, Building2, Check, CheckCircle2, ChevronRight, CircleHelp, Clock3, HeartHandshake, ImagePlus, Leaf, LogOut, MapPin, Menu, Package, Plus, Search, ShieldCheck, Truck, Utensils, X } from 'lucide-react';
-import { advanceDelivery, allocateDonation, createDonation, createRequest, isDemo, loadWorkspace, photoUrl, signIn, signUp, supabase } from './lib/api';
-import { supabaseReady } from './lib/supabase';
+import { advanceDelivery, allocateDonation, createDonation, createRequest, isDemo, loadWorkspace, photoUrl, signIn, signUp } from './lib/api';
+import { supabase, supabaseReady } from './lib/supabase';
 import { demoSeed, samplePartnersNotice } from './data/demo';
 
 const kindLabels = { hotel: 'Hotel', restaurant: 'Restaurant', convention_hall: 'Convention hall', caterer: 'Caterer', corporate_cafeteria: 'Corporate cafeteria', individual: 'Individual', ngo: 'NGO', ashram: 'Ashram', orphanage: 'Orphanage / children’s home', old_age_home: 'Old-age home', community_kitchen: 'Community kitchen', shelter: 'Shelter', other: 'Other' };
