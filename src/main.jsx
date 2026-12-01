@@ -4,8 +4,7 @@ import { MapContainer, TileLayer, CircleMarker, Polyline, Popup } from 'react-le
 import 'leaflet/dist/leaflet.css';
 import './styles.css';
 import { Activity, ArrowDownToLine, ArrowRight, BadgeCheck, Bell, Building2, Check, CheckCircle2, ChevronRight, CircleHelp, Clock3, HeartHandshake, ImagePlus, Leaf, LogOut, MapPin, Menu, Package, Plus, Search, ShieldCheck, Truck, Utensils, X } from 'lucide-react';
-import { advanceDelivery, allocateDonation, createDonation, createRequest, isDemo, loadWorkspace, photoUrl, signIn, signUp } from './lib/api';
-import { supabase, supabaseReady } from './lib/supabase';
+import { advanceDelivery, allocateDonation, createDonation, createRequest, isDemo, loadWorkspace, photoUrl } from './lib/api';
 import { demoSeed, samplePartnersNotice } from './data/demo';
 
 const kindLabels = { hotel: 'Hotel', restaurant: 'Restaurant', convention_hall: 'Convention hall', caterer: 'Caterer', corporate_cafeteria: 'Corporate cafeteria', individual: 'Individual', ngo: 'NGO', ashram: 'Ashram', orphanage: 'Orphanage / children’s home', old_age_home: 'Old-age home', community_kitchen: 'Community kitchen', shelter: 'Shelter', other: 'Other' };
@@ -51,13 +50,10 @@ function TrackingMap({ allocation }) {
 }
 
 function App() {
-  const [user, setUser] = useState(null);
   const [workspace, setWorkspace] = useState(emptyWorkspace);
   const [role, setRole] = useState('');
   const [tab, setTab] = useState('overview');
-  const [authMode, setAuthMode] = useState('login');
   const [registerRole, setRegisterRole] = useState('donor');
-  const [authForm, setAuthForm] = useState({ email: '', password: '', fullName: '', phone: '', organizationName: '', organizationKind: 'hotel', city: 'Bengaluru', address: '', latitude: '', longitude: '' });
   const [donationForm, setDonationForm] = useState(fieldDefaults);
   const [requestForm, setRequestForm] = useState(requestDefaults);
   const [query, setQuery] = useState('');
@@ -80,15 +76,8 @@ function App() {
     });
   }, [query, workspace]);
 
-  async function reload(activeUser = user) {
-    if (demoPreview) {
-      const saved = localStorage.getItem('foodbridge-demo');
-      const next = saved ? JSON.parse(saved) : structuredClone(demoSeed);
-      setWorkspace(next);
-      return;
-    }
-    if (!activeUser) return setWorkspace(emptyWorkspace);
-    const next = await loadWorkspace(activeUser);
+  async function reload() {
+    const next = await loadWorkspace();
     setWorkspace(next);
     setRole(next.profile?.role || '');
     if (!selectedTracking && next.allocations?.length) setSelectedTracking(next.allocations[0].id);
@@ -98,31 +87,9 @@ function App() {
   }
 
   useEffect(() => {
-    if (demoPreview) { reload(null); return undefined; }
-    if (!supabaseReady) return undefined;
-    supabase.auth.getSession().then(({ data }) => {
-      setUser(data.session?.user || null);
-      if (data.session?.user) reload(data.session.user).catch((e) => setError(e.message));
-    });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user || null);
-      if (session?.user) setTimeout(() => reload(session.user).catch((e) => setError(e.message)), 0);
-      else { setWorkspace(emptyWorkspace); setRole(''); }
-    });
-    return () => listener.subscription.unsubscribe();
+    reload(null);
+    return undefined;
   }, []);
-
-  useEffect(() => {
-    if (demoPreview || !supabaseReady || !user) return undefined;
-    const channel = supabase.channel(`foodbridge:${user.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tracking_events' }, () => reload(user).catch((e) => setError(e.message)))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'allocations' }, () => reload(user).catch((e) => setError(e.message)))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'donations' }, () => reload(user).catch((e) => setError(e.message)))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'food_requests' }, () => reload(user).catch((e) => setError(e.message)))
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'organizations' }, () => reload(user).catch((e) => setError(e.message)))
-      .subscribe();
-    return () => { supabase.removeChannel(channel); };
-  }, [user]);
 
   useEffect(() => {
     if (message) { const timer = setTimeout(() => setMessage(''), 4500); return () => clearTimeout(timer); }
@@ -132,36 +99,24 @@ function App() {
   async function handleAuth(event) {
     event.preventDefault(); setBusy(true); setError(''); setMessage('');
     try {
-      if (demoPreview) {
-        const nextRole = registerRole;
-        setRole(nextRole);
-        setWorkspace({ ...structuredClone(demoSeed), profile: { user_id: 'demo', role: nextRole, organization_id: nextRole === 'donor' ? 'demo-hotel' : 'sample-1' } });
-        setMessage(`Demo ${nextRole} workspace opened. Demo information is synthetic and stays in this browser.`);
-      } else if (authMode === 'signup') {
-        const result = await signUp({ email: authForm.email, password: authForm.password, role: registerRole, organizationName: authForm.organizationName, organizationKind: authForm.organizationKind, city: authForm.city, address: authForm.address, fullName: authForm.fullName, phone: authForm.phone, latitude: authForm.latitude, longitude: authForm.longitude });
-        if (!result.session) setMessage('Check your email to confirm your account, then sign in. Your organization will need admin verification before it can match food.');
-        else setMessage('Account created. Your organization is pending verification.');
-      } else {
-        const result = await signIn(authForm.email, authForm.password);
-        setUser(result.user);
-        await reload(result.user);
-        setTab('overview');
-      }
+      const nextRole = registerRole;
+      setRole(nextRole);
+      setWorkspace({ ...structuredClone(demoSeed), profile: { user_id: 'demo', role: nextRole, organization_id: nextRole === 'donor' ? 'demo-hotel' : nextRole === 'receiver' ? 'sample-1' : null } });
+      setMessage(`Demo ${nextRole} workspace opened. No account or information was saved.`);
     } catch (e) { setError(e.message || 'Unable to complete the request.'); }
     finally { setBusy(false); }
   }
 
   async function logout() {
-    if (demoPreview) { setRole(''); setWorkspace(emptyWorkspace); setTab('overview'); return; }
-    await supabase.auth.signOut();
+    setRole(''); setWorkspace(emptyWorkspace); setTab('overview');
   }
 
   async function submitDonation(event) {
     event.preventDefault(); setBusy(true); setError('');
     try {
-      if (demoPreview) throw new Error('Demo mode is read-only. Use demo data to explore matching and tracking; sign up to publish real listings.');
+      if (demoPreview) throw new Error('This is a read-only demo. Listings are sample data.');
       if (!ownOrg || ownOrg.verification_status !== 'approved') throw new Error('Your organization must be verified before publishing a listing.');
-      await createDonation(user, ownOrg.id, donationForm);
+      await createDonation(ownOrg.id, donationForm);
       setDonationForm(fieldDefaults); await reload(); setTab('donations'); setMessage('Food listing published.');
     } catch (e) { setError(e.message); }
     finally { setBusy(false); }
@@ -170,7 +125,7 @@ function App() {
   async function submitRequest(event) {
     event.preventDefault(); setBusy(true); setError('');
     try {
-      if (demoPreview) throw new Error('Demo mode is read-only. Sign up as a receiver to submit a real food request.');
+      if (demoPreview) throw new Error('This is a read-only demo. Requests are sample data.');
       if (!ownOrg || ownOrg.verification_status !== 'approved') throw new Error('Your organization must be verified before matching food. You can still save a request after your verification is approved.');
       await createRequest(ownOrg.id, requestForm);
       setRequestForm(requestDefaults); await reload(); setTab('requests'); setMessage('Food requirement published for donor matching.');
@@ -181,7 +136,7 @@ function App() {
   async function matchDonation(donationId, requestId) {
     setBusy(true); setError('');
     try {
-      if (demoPreview) throw new Error('Matching in preview is illustrative. Sign in to reserve a real donation.');
+      if (demoPreview) throw new Error('Matching in the demo is illustrative and cannot be changed.');
       const result = await allocateDonation(donationId, requestId);
       await reload(); setTab('donations'); setMessage(`${result.allocated_quantity} meals reserved. ${result.surplus_quantity} surplus meals remain available.`);
     } catch (e) { setError(e.message); }
@@ -191,7 +146,7 @@ function App() {
   async function updateDelivery(allocationId, nextStatus) {
     setBusy(true); setError('');
     try {
-      if (demoPreview) throw new Error('Demo tracking is illustrative. Sign in to record real delivery events.');
+      if (demoPreview) throw new Error('Demo delivery events are illustrative and cannot be changed.');
       const position = await currentPosition();
       await advanceDelivery(allocationId, nextStatus, position);
       await reload(); setMessage(position ? 'Delivery update saved with your shared location.' : 'Delivery update saved. No location was shared.');
@@ -202,7 +157,7 @@ function App() {
   async function reviewOrganization(orgId, approved) {
     setBusy(true); setError('');
     try {
-      if (demoPreview) throw new Error('Admin verification requires a real administrator account.');
+      if (demoPreview) throw new Error('Organisation review is illustrative and cannot be changed in the demo.');
       const { verifyOrganization } = await import('./lib/api');
       await verifyOrganization(orgId, approved); await reload(); setMessage(approved ? 'Organization verified.' : 'Organization declined.');
     } catch (e) { setError(e.message); }
@@ -215,7 +170,7 @@ function App() {
       ? [['overview','Overview',Activity],['requests','Find a receiver',HeartHandshake],['new','List food',Plus],['donations','My listings',Package],['tracking','Track deliveries',Truck]]
       : [['overview','Overview',Activity],['requests','My requests',Utensils],['donations','Available food',Package],['tracking','Track deliveries',Truck]];
 
-  if ((demoPreview && !role) || (!demoPreview && !user)) return <AuthScreen {...{authMode,setAuthMode,registerRole,setRegisterRole,authForm,setAuthForm,handleAuth,busy,error,message,configured:supabaseReady,demoPreview}}/>;
+  if (!role) return <AuthScreen {...{registerRole,setRegisterRole,handleAuth,busy,error,message}}/>;
   const titleMap = { overview: 'Overview', organizations: 'Organizations', donations: currentRole === 'donor' ? 'My food listings' : currentRole === 'receiver' ? 'Available food' : 'Donations', requests: currentRole === 'donor' ? 'Receiver requests' : currentRole === 'receiver' ? 'My food requests' : 'Food requests', tracking: 'Delivery tracking', new: 'List surplus food' };
   const totalListed = totalsByUnit(workspace.donations, (d) => d.quantity, (d) => d.quantity_unit);
   const delivered = totalsByUnit(workspace.allocations.filter((a) => a.status === 'delivered'), (a) => a.quantity, (a) => a.donation?.quantity_unit);
@@ -227,7 +182,7 @@ function App() {
   return <div className="app-frame">
     <aside className={`sidebar ${mobileOpen ? 'is-open' : ''}`}>
       <a className="brand" href="#home" onClick={(e) => {e.preventDefault();setTab('overview')}}><span className="brand-mark"><Leaf size={19}/></span><span><b>FoodBridge</b><small>Good food, shared well</small></span><button className="icon-button mobile-close" onClick={(e) => {e.preventDefault();setMobileOpen(false)}}><X size={18}/></button></a>
-      <div className="org-switch"><span className="org-avatar">{orgName.slice(0,1)}</span><span><b>{orgName}</b><small>{currentRole === 'admin' ? 'Private admin workspace' : kindLabels[ownOrg?.kind] || (demoPreview ? 'Demo workspace' : currentRole)}</small></span><ChevronRight size={15}/></div>
+      <div className="org-switch"><span className="org-avatar">{orgName.slice(0,1)}</span><span><b>{orgName}</b><small>{currentRole === 'admin' ? 'Illustrative admin dashboard' : kindLabels[ownOrg?.kind] || 'Demo workspace'}</small></span><ChevronRight size={15}/></div>
       <div className="side-label">WORKSPACE</div>
       <nav className="side-nav">{navItems.map(([id, label, Icon]) => <button key={id} className={tab === id ? 'selected' : ''} onClick={() => {setTab(id);setMobileOpen(false)}}><Icon size={17}/><span>{label}</span>{id === 'tracking' && activeAllocations.length > 0 && <i>{activeAllocations.length}</i>}</button>)}</nav>
       <div className="side-foot"><div className="safety-hint"><ShieldCheck size={17}/><div><b>Safe handoffs</b><span>Share food handled safely and within its collection window.</span></div></div><button className="user-line" onClick={logout}><span className="user-avatar">{currentRole === 'admin' ? 'A' : currentRole === 'receiver' ? 'R' : 'D'}</span><span><b>{workspace.profile?.full_name || orgName}</b><small>{currentRole === 'admin' ? 'Administrator' : kindLabels[ownOrg?.kind] || currentRole}</small></span><LogOut size={16}/></button></div>
@@ -255,39 +210,20 @@ function App() {
   </div>;
 }
 
-function AuthScreen({ authMode,setAuthMode,registerRole,setRegisterRole,authForm,setAuthForm,handleAuth,busy,error,message,configured,demoPreview }) {
-  const [showPassword, setShowPassword] = useState(false);
-  const set = (key) => (e) => setAuthForm((v) => ({ ...v, [key]: e.target.value }));
-  const donorKinds = ['hotel','restaurant','convention_hall','caterer','corporate_cafeteria','individual','other'];
-  const receiverKinds = ['ngo','ashram','orphanage','old_age_home','community_kitchen','shelter','other'];
+function AuthScreen({ registerRole,setRegisterRole,handleAuth,busy,error,message }) {
   return <div className="auth-page">
-    <header className="public-nav"><a className="brand" href="#"><span className="brand-mark"><Leaf size={19}/></span><span><b>FoodBridge</b><small>Good food, shared well</small></span></a><a href="#how-it-works" className="nav-link">How it works</a><a href="https://github.com/Tejakm94/FoodBridge" className="nav-link" target="_blank" rel="noreferrer">About</a><button className="small-outline" onClick={() => setAuthMode(authMode === 'login' ? 'signup' : 'login')}>{authMode === 'login' ? 'Create account' : 'Sign in'} <ArrowRight size={14}/></button></header>
-    <div className="auth-layout"><section className="hero-copy"><span className="overline"><i/> KARNAṬAKA FOOD RESCUE NETWORK</span><h1>Good food should<br/>find a <em>good home.</em></h1><p>FoodBridge brings surplus from hotels, restaurants and events to ashrams, NGOs and community kitchens. Share what you have. Meet a verified need.</p><div className="hero-facts"><div><span>01</span><b>List surplus food</b><small>Quantity, safe-by time and a photo</small></div><div><span>02</span><b>Match actual needs</b><small>Requests show quantity still needed</small></div><div><span>03</span><b>Confirm delivery</b><small>Both sides can follow the handoff</small></div></div><div className="privacy-line"><ShieldCheck size={16}/> Private accounts. Admin operations stay protected.</div></section>
-      <section className="auth-card"><div className="auth-tabs"><button className={authMode === 'login' ? 'active' : ''} onClick={() => setAuthMode('login')}>Sign in</button><button className={authMode === 'signup' ? 'active' : ''} onClick={() => setAuthMode('signup')}>Create account</button></div>
-        <h2>{authMode === 'login' ? 'Welcome back' : 'Join FoodBridge'}</h2><p>{authMode === 'login' ? 'Sign in to your organisation workspace.' : 'Register your organisation to join the network.'}</p>
-        {(demoPreview || authMode === 'signup') && <div className="role-toggle"><button type="button" className={registerRole === 'donor' ? 'active' : ''} onClick={() => {setRegisterRole('donor');setAuthForm((v)=>({...v,organizationKind:'hotel'}))}}><Utensils size={15}/> Donor</button><button type="button" className={registerRole === 'receiver' ? 'active' : ''} onClick={() => {setRegisterRole('receiver');setAuthForm((v)=>({...v,organizationKind:'ngo'}))}}><HeartHandshake size={15}/> Receiver</button></div>}
-        {demoPreview ? <form className="form-stack" onSubmit={handleAuth}><div className="demo-choice"><div className="demo-art"><Leaf size={24}/></div><b>Explore with synthetic sample data</b><p>No account is created. This preview runs in your browser and cannot change real listings or deliveries.</p><button className="button primary full-button" disabled={busy}>{busy?'Opening…':`Enter ${registerRole} preview`} <ArrowRight size={16}/></button></div></form> : <form className="form-stack" onSubmit={handleAuth}>
-          {authMode === 'signup' && <>
-            <label>Your name<input required autoComplete="name" value={authForm.fullName} onChange={set('fullName')} placeholder="Full name"/></label>
-            <label>Organisation name<input required autoComplete="organization" value={authForm.organizationName} onChange={set('organizationName')} placeholder="Hotel, NGO, ashram…"/></label>
-            <label>Organisation type<select value={authForm.organizationKind} onChange={set('organizationKind')}>{(registerRole === 'donor' ? donorKinds : receiverKinds).map((k) => <option key={k} value={k}>{kindLabels[k]}</option>)}</select></label>
-            <div className="split-fields"><label>City<input required value={authForm.city} onChange={set('city')} placeholder="Bengaluru"/></label><label>Contact phone<input required autoComplete="tel" value={authForm.phone} onChange={set('phone')} placeholder="+91…"/></label></div>
-            <label>Organisation address<input required value={authForm.address} onChange={set('address')} placeholder="Street, area, city"/></label>
-            <div className="split-fields"><label>Latitude (optional)<input type="number" step="any" value={authForm.latitude} onChange={set('latitude')} placeholder="12.9716"/></label><label>Longitude (optional)<input type="number" step="any" value={authForm.longitude} onChange={set('longitude')} placeholder="77.5946"/></label></div>
-          </>}
-          <label>Email address<input required type="email" autoComplete="email" value={authForm.email} onChange={set('email')} placeholder="name@organisation.org"/></label>
-          <label>Password<input required minLength="8" type={showPassword ? 'text' : 'password'} autoComplete={authMode === 'login' ? 'current-password' : 'new-password'} value={authForm.password} onChange={set('password')} placeholder="At least 8 characters"/></label>
-          {authMode === 'signup' && <div className="small-disclaimer"><ShieldCheck size={15}/> New organisations are reviewed by FoodBridge admin before they can publish, match or receive donations.</div>}
-          {error && <div className="inline-error">{error}</div>}{message && <div className="inline-success">{message}</div>}
-          {!configured && !isDemo && <div className="inline-error">Authentication is not configured yet. Add the Supabase URL and publishable key in the Vercel project settings.</div>}
-          <button className="button primary full-button" disabled={busy || (!configured && !isDemo)}>{busy ? 'Please wait…' : authMode === 'login' ? 'Sign in' : 'Create account'} <ArrowRight size={16}/></button>
-        </form>}
-        <div className="admin-note"><ShieldCheck size={15}/><span>Admin accounts are assigned by FoodBridge operations. Admin access is never offered as public self-registration.</span></div>
+    <header className="public-nav"><a className="brand" href="#"><span className="brand-mark"><Leaf size={19}/></span><span><b>FoodBridge</b><small>Good food, shared well</small></span></a><a href="#how-it-works" className="nav-link">How it works</a><a href="https://github.com/Tejakm94/FoodBridge" className="nav-link" target="_blank" rel="noreferrer">About</a><span className="small-outline">DEMO ONLY</span></header>
+    <div className="auth-layout"><section className="hero-copy"><span className="overline"><i/> KARNAṬAKA FOOD RESCUE NETWORK</span><h1>Good food should<br/>find a <em>good home.</em></h1><p>FoodBridge brings surplus from hotels, restaurants and events to ashrams, NGOs and community kitchens. Explore sample donor, receiver and admin workspaces.</p><div className="hero-facts"><div><span>01</span><b>List surplus food</b><small>Quantity, safe-by time and a photo</small></div><div><span>02</span><b>Match actual needs</b><small>Requests show quantity still needed</small></div><div><span>03</span><b>Confirm delivery</b><small>Both sides can follow the handoff</small></div></div><div className="privacy-line"><ShieldCheck size={16}/> No sign-in. Sample data is not saved.</div></section>
+      <section className="auth-card"><div className="auth-tabs"><button className="active" type="button">Role preview</button></div>
+        <h2>Explore FoodBridge</h2><p>Choose a sample workspace. No sign-in or account is needed.</p>
+        <div className="role-toggle"><button type="button" className={registerRole === 'donor' ? 'active' : ''} onClick={() => setRegisterRole('donor')}><Utensils size={15}/> Donor</button><button type="button" className={registerRole === 'receiver' ? 'active' : ''} onClick={() => setRegisterRole('receiver')}><HeartHandshake size={15}/> Receiver</button><button type="button" className={registerRole === 'admin' ? 'active' : ''} onClick={() => setRegisterRole('admin')}><ShieldCheck size={15}/> Admin preview</button></div>
+        <form className="form-stack" onSubmit={handleAuth}><div className="demo-choice"><div className="demo-art"><Leaf size={24}/></div><b>Explore with synthetic sample data</b><p>No account is created. This preview is read-only and no data is saved.</p>{error && <div className="inline-error">{error}</div>}{message && <div className="inline-success">{message}</div>}<button className="button primary full-button" disabled={busy}>{busy?'Opening…':`Enter ${registerRole} preview`} <ArrowRight size={16}/></button></div></form>
+        <div className="admin-note"><ShieldCheck size={15}/><span>Admin preview data is illustrative and not private or access controlled.</span></div>
       </section>
     </div>
-    <section className="how-section" id="how-it-works"><div className="section-kicker">A BETTER WAY TO REDIRECT GOOD FOOD</div><h2>Surplus to shared table</h2><div className="how-grid"><div><span>01</span><b>Donor posts a safe listing</b><p>Food type, amount, photo and the time it must be collected by.</p></div><div><span>02</span><b>Receiver posts a real request</b><p>Donors see what is still needed and choose a request the listing can fully cover.</p></div><div><span>03</span><b>Both sides confirm handoff</b><p>Follow pickup, transit and receiver confirmation with a timestamped event log.</p></div></div></section>
+    <section className="how-section" id="how-it-works"><div className="section-kicker">A BETTER WAY TO REDIRECT GOOD FOOD</div><h2>Surplus to shared table</h2><div className="how-grid"><div><span>01</span><b>Donor shares surplus</b><p>See a sample listing with quantity, food type and collection time.</p></div><div><span>02</span><b>Match a sample need</b><p>Explore how outstanding food requests are presented to donors.</p></div><div><span>03</span><b>Follow a sample handoff</b><p>Review an illustrative delivery timeline and map.</p></div></div></section>
     <footer className="public-footer"><span>© {new Date().getFullYear()} FoodBridge · Karnataka</span><span>Partner organisations are verified before matching begins.</span></footer>
-    <a className="demo-link" href="?demo=1">Explore synthetic demo data</a>
+    <a className="demo-link" href="/">Demo only · no accounts or saved data</a>
   </div>;
 }
 
@@ -297,7 +233,7 @@ function AdminOverview({ workspace,openRequests,totalListed,delivered,reviewOrga
   const donors = workspace.organizations.filter((o) => o.organization_type === 'donor');
   const receivers = workspace.organizations.filter((o) => o.organization_type === 'receiver');
   const pending = workspace.organizations.filter((o) => o.verification_status === 'pending');
-  return <><SectionHeader eyebrow="PRIVATE OPERATIONS" title="Network at a glance" description="Organisation review, donor activity and receiver-confirmed deliveries."/><div className="stats-grid"><StatCard label="Registered donors" value={donors.length} detail="Organisation profiles" icon={Building2}/><StatCard label="Receiver organisations" value={receivers.length} detail="NGOs, ashrams and community partners" icon={HeartHandshake}/><StatCard label="Food listed" value={`${totalListed.toLocaleString()} units`} detail="Meals and food quantities" icon={Package}/><StatCard label="Received & confirmed" value={`${delivered.toLocaleString()} units`} detail="Confirmed by receiver" icon={CheckCircle2}/></div>
+  return <><SectionHeader eyebrow="DEMO ADMIN" title="Illustrative network overview" description="Sample donor, receiver and delivery totals. This preview is public and not access controlled."/><div className="stats-grid"><StatCard label="Sample donors" value={donors.length} detail="Illustrative organisations" icon={Building2}/><StatCard label="Sample receivers" value={receivers.length} detail="Fictional requests and sample partners" icon={HeartHandshake}/><StatCard label="Food listed" value={`${totalListed.toLocaleString()} units`} detail="Synthetic sample quantity" icon={Package}/><StatCard label="Received & confirmed" value={`${delivered.toLocaleString()} units`} detail="Synthetic sample delivery" icon={CheckCircle2}/></div>
     <div className="dashboard-grid"><section className="panel"><SectionHeader eyebrow="REVIEW QUEUE" title="Organisation checks" description="Approve only after confirming identity, address and food handling capacity."/><div className="review-list">{pending.length ? pending.map((o) => <div className="review-row" key={o.id}><div className="org-initial">{o.name?.slice(0,1)}</div><div className="review-main"><b>{o.name}</b><span>{kindLabels[o.kind] || o.kind} · {o.city}</span></div><span className="badge pending">Pending</span><button className="button tiny primary" disabled={busy} onClick={() => reviewOrganization(o.id,true)}>Verify</button><button className="button tiny plain" disabled={busy} onClick={() => reviewOrganization(o.id,false)}>Decline</button></div>) : <Empty icon={BadgeCheck} title="Review queue is clear" text="New organizations will appear here."/>}</div></section>
     <section className="panel"><SectionHeader eyebrow="LIVE NETWORK" title="Open receiver needs" description="Requests waiting for suitable food donations."/><div className="mini-list">{openRequests.slice(0,5).map((r) => <div className="mini-row" key={r.id}><span className="mini-icon"><Utensils size={16}/></span><span><b>{r.organization?.name || 'Receiver organisation'}</b><small>{r.organization?.city} · {prettyDate(r.needed_by)}</small></span><strong>{remainingNeed(r,workspace.allocations)} {r.quantity_unit}</strong></div>)}{!openRequests.length && <Empty icon={CheckCircle2} title="No open requests" text="Receiver needs will appear here."/>}</div></section></div></>;
 }
@@ -337,7 +273,7 @@ function RequestView({ workspace,ownOrg,currentRole,setTab }) {
   const [form,setForm] = useState(requestDefaults);
   const [saving,setSaving] = useState(false);
   const [error,setError] = useState('');
-  async function submit(e) { e.preventDefault();setSaving(true);setError('');try { if(isDemo) throw new Error('Demo mode is read-only. Sign up as a receiver to submit a request.');await createRequest(ownOrg.id,form);window.location.reload();}catch(err){setError(err.message)}finally{setSaving(false)} }
+  async function submit(e) { e.preventDefault();setSaving(true);setError('');try { if(isDemo) throw new Error('This is a read-only demo. Requests are sample data.');await createRequest(ownOrg.id,form);window.location.reload();}catch(err){setError(err.message)}finally{setSaving(false)} }
   return <><SectionHeader eyebrow="RECEIVER WORKSPACE" title={currentRole === 'admin' ? 'Food requests' : 'My food requests'} description="Post clear quantities and a required-by time so donors can match responsibly."/>
     {currentRole === 'receiver' && <form className="inline-request panel" onSubmit={submit}><div className="inline-request-title"><h3>Post a food need</h3><p>Pending requests stay private to your organisation until an admin verifies you.</p></div><div className="form-grid"><label>Quantity needed<input type="number" min="0.1" step="0.1" required value={form.quantity} onChange={(e)=>setForm({...form,quantity:e.target.value})}/></label><label>Unit<select value={form.quantity_unit} onChange={(e)=>setForm({...form,quantity_unit:e.target.value})}><option value="meals">Meals</option><option value="kg">Kilograms</option><option value="servings">Servings</option><option value="packets">Packets</option></select></label><label>Required by<input type="datetime-local" required min={new Date().toISOString().slice(0,16)} value={form.needed_by} onChange={(e)=>setForm({...form,needed_by:e.target.value})}/></label><label>Food preference<select value={form.food_preferences} onChange={(e)=>setForm({...form,food_preferences:e.target.value})}><option value="any">Any</option><option value="vegetarian">Vegetarian</option><option value="non_vegetarian">Non-vegetarian</option><option value="fresh_produce">Fresh produce</option><option value="packaged">Packaged</option></select></label><label className="span-two">Notes<textarea rows="2" value={form.notes} onChange={(e)=>setForm({...form,notes:e.target.value})} placeholder="Beneficiary count, pickup capacity, dietary needs…"/></label></div>{error && <div className="inline-error">{error}</div>}<button className="button primary" disabled={saving || !ownOrg}>{saving?'Publishing…':'Publish request'} <ArrowRight size={15}/></button></form>}
     <div className="data-list">{rows.map((r) => <article className="data-row" key={r.id}><span className="data-icon"><Utensils size={17}/></span><div className="data-main"><b>{r.organization?.name || workspace.organizations.find((o)=>o.id===r.receiver_org_id)?.name}</b><span>{r.organization?.city || ''} · {r.food_preferences} · needed {prettyDate(r.needed_by)}</span><div className="need-progress"><i style={{width:`${Math.max(4,100-(remainingNeed(r,workspace.allocations)/Number(r.quantity||1))*100)}%`}}/></div><small>{remainingNeed(r,workspace.allocations)} {r.quantity_unit} remaining · {Number(r.received_quantity||0)} received</small></div><b className="quantity-label">{r.quantity} {r.quantity_unit}</b><span className={`badge ${r.status==='fulfilled'?'good':'pending'}`}>{statusLabels[r.status]||r.status}</span></article>)}{!rows.length && <Empty icon={Utensils} title="No food requests yet" text="Requests submitted by your organization will appear here."/>}</div>
